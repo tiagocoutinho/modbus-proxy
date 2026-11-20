@@ -56,6 +56,8 @@ async def quirky_device(request):
                 await writer.drain()
         except asyncio.IncompleteReadError:
             pass
+        finally:
+            writer.close()
 
     server = await asyncio.start_server(cb, host="127.0.0.1")
     server.address = server.sockets[0].getsockname()
