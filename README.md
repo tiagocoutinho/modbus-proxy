@@ -43,11 +43,15 @@ devices:
     url: plc1.acme.org:502     # device url (mandatory)
     timeout: 10                # communication timeout (s) (optional, default: 10)
     connection_time: 0.1       # delay after connection (s) (optional, default: 0)
+    attempts: 2                # how often a request is tried (optional, default: 2)
   listen:
     bind: 0:9000               # listening address (mandatory)
   unit_id_remapping:           # remap/forward unit IDs (optional, empty by default)
     1: 0
+  cache_ttl: 0                 # answer repeated reads from memory (s) (optional, default: 0 = off)
 ```
+
+More options are described in [Slow devices and many clients](#slow-devices-and-many-clients).
 
 Assuming you saved this file as `modbus-config.yml`, start the server with:
 
@@ -100,6 +104,98 @@ The above forwards requests to unit ID 1 to your modbus-proxy server to unit ID 
 actual modbus server.
 
 Note that **the reverse also applies**: if you forward unit ID 1 to unit ID 0, **all** responses coming from unit 0 will look as if they are coming from 1, so this may pose problems if you want to use unit ID 0 for some clients and unit ID 1 for others (use unit ID 1 for all in that case).
+
+## Slow devices and many clients
+
+A modbus device answers one request at a time. If it is slow and several
+clients ask it the same things, the clients wait for each other. All options
+below are off by default: without them the proxy behaves as before.
+
+```yaml
+devices:
+- modbus:
+    url: plc1.acme.org:502
+    timeout: 5
+    attempts: 2                    # how often a request is tried
+    rewrite_transaction_id: true   # number the requests to the device ourselves
+    timeouts_before_reconnect: 3   # keep the connection after a missed reply
+    reconnect_delay: 2             # pause before connecting again (s)
+    request_delay: 0.05            # pause between two requests (s)
+  listen:
+    bind: 0:9000
+  cache_ttl: 10                    # for all clients, in seconds
+  clients:                         # exceptions, by client address
+    192.168.1.10:
+      cache_ttl: 0                 # always asks the device
+      priority: high               # is served before the others
+    192.168.1.20:
+      cache_ttl: 30
+      priority: low
+  error_reply: true                # tell clients when the device did not answer
+  stats_interval: 300              # log a summary every 5 minutes
+```
+
+| option | where | default | meaning |
+|---|---|---|---|
+| `attempts` | `modbus` | 2 | how often a request is tried |
+| `rewrite_transaction_id` | `modbus` | false | the proxy numbers the requests to the device itself |
+| `timeouts_before_reconnect` | `modbus` | 1 | missed replies in a row before the connection is closed |
+| `reconnect_delay` | `modbus` | 0 | seconds to wait before connecting again after a failure |
+| `request_delay` | `modbus` | 0 | seconds between two requests to the device |
+| `cache_ttl` | device | 0 | seconds a read is answered from memory |
+| `clients` | device | none | `cache_ttl` and `priority` per client address |
+| `error_reply` | device | false | answer with a modbus exception if the device stays silent |
+| `stats_interval` | device | 0 | seconds between two summaries in the log |
+
+**Cache** (`cache_ttl`, seconds). A read (function codes 1 to 4) which was
+answered less than `cache_ttl` seconds ago is answered from memory. The same
+read asked by two clients at the same time is sent to the device once. A
+client with `cache_ttl: 0` always gets a fresh value, and that value refreshes
+the cache for the others. Any request which is not a read empties the cache of
+that unit. Error replies are never stored.
+
+**Priority** (`high`, `normal`, `low` or a number, lower is served first).
+Decides who is next when several clients wait for the device. A request which
+is already on its way is never interrupted. Clients which are not listed are
+`normal`. Note that a busy `high` client can keep `low` clients waiting.
+
+**Attempts** (`attempts`, default 2). While a device does not answer, all
+clients wait for `timeout` × `attempts`. With `attempts: 1` and a shorter
+`timeout` one lost request blocks the others for less time. Some devices
+(Huawei dongles for example) often ignore the first request on a new
+connection: keep the default for those.
+
+**Late replies.** A reply whose transaction id is not the one of the request
+is dropped and the proxy keeps waiting for the right one. Before, such a reply
+(usually the late answer to a request which had timed out) was handed to the
+next client, and from then on every client got the answer to the request
+before. With `rewrite_transaction_id: true` the proxy numbers the requests to
+the device itself, so this also works if two clients use the same numbers.
+The clients always get their own transaction id back.
+
+**Keeping the connection** (`timeouts_before_reconnect`, default 1). By
+default the connection to the device is closed after every missed reply.
+Some devices need a long time before they answer on a new connection (a
+Huawei dongle: more than a minute). With a higher number the proxy stays
+connected and only reconnects after that many missed replies in a row. The
+late reply is dropped when it arrives; this needs the proxy's own numbering,
+so `rewrite_transaction_id` is switched on with it.
+
+**Pauses** (`reconnect_delay`, `request_delay`, seconds). Some devices need a
+moment before the next connection or the next request.
+
+**Error reply** (`error_reply`). If the device did not answer, the client's
+connection is closed. With `error_reply: true` the client gets the modbus
+exception 0x0B (gateway target device failed to respond) and stays connected.
+
+**Broken error frames.** A modbus exception reply always has three bytes after
+the header. Some devices announce four and send three; the proxy used to wait
+for the missing byte until the timeout. It now goes by the protocol.
+
+**Summary** (`stats_interval`, seconds). Logs how many requests came in, how
+many were answered from the cache and how busy the device was.
+
+These options can only be set in the configuration file.
 
 ## Running the examples
 
