@@ -1,5 +1,17 @@
 ## History
 
+### Unreleased
+
+* Cache for reads, per client (`cache_ttl`, `clients`): repeated and simultaneous reads reach the device once
+* Client priorities: a `high` client is served before waiting others
+* `attempts` option: how often a request is tried (default 2, as before)
+* Late replies with a wrong transaction id are dropped, not handed to the next client; `rewrite_transaction_id` option
+* `timeouts_before_reconnect` option: keep the device connection after a missed reply
+* `reconnect_delay` and `request_delay` options: pauses for devices which need them
+* `error_reply` option: clients get a modbus exception, not a closed connection, if the device stays silent
+* Exception replies with a wrong length no longer block until the timeout
+* `stats_interval` option: log a summary of requests, cache use and device load
+
 ### 0.6.1 (2021-09-29)
 
 * Change default command line `--modbus-connection-time` from 0.1 to 0
